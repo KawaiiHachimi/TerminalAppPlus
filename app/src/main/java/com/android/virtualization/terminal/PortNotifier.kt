@@ -46,8 +46,10 @@ internal class PortNotifier(val context: Context) {
                     newActivePorts: Set<Int>,
                 ) {
                     // added active ports
-                    (newActivePorts - oldActivePorts - portsStateManager.getEnabledPorts())
-                        .forEach { showNotificationFor(it) }
+                    if (!portsStateManager.isExposeAllEnabled()) {
+                        (newActivePorts - oldActivePorts - portsStateManager.getEnabledPorts())
+                            .forEach { showNotificationFor(it) }
+                    }
                     // removed active ports
                     (oldActivePorts - newActivePorts).forEach { discardNotificationFor(it) }
                 }
@@ -130,7 +132,7 @@ internal class PortNotifier(val context: Context) {
         fun performActionPortForwarding(intent: Intent) {
             val port = intent.getIntExtra(KEY_PORT, 0)
             val enabled = intent.getBooleanExtra(KEY_ENABLED, false)
-            portsStateManager.updateEnabledPort(port, enabled)
+            portsStateManager.setPortForwarding(port, enabled)
             discardNotificationFor(port)
         }
     }

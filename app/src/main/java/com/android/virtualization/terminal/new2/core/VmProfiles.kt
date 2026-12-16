@@ -30,9 +30,9 @@ data class VmProfile(val id: String, val name: String, val managedDebian: Boolea
     val screen: String get() = startupScreen ?: if (isManaged) "ttyd" else "console"
 }
 
-object VmProfiles {
+internal object VmProfiles {
     private lateinit var context: Context
-    private val gson = Gson()
+    internal val gson = Gson()
     private val _profiles = MutableStateFlow(listOf(VmProfile("default", AppStrings.get(R.string.plus_default_debian))))
     val profiles = _profiles.asStateFlow()
     private val _selected = MutableStateFlow(_profiles.value.first())
@@ -40,7 +40,7 @@ object VmProfiles {
     private val _officialRequested = MutableStateFlow(false)
     val officialRequested = _officialRequested.asStateFlow()
     fun requestOfficial(value: Boolean = true) { _officialRequested.value = value }
-    private val root get() = File(context.filesDir, "virtual-machines")
+    internal val root get() = File(context.filesDir, "virtual-machines")
     private val preferences get() = context.getSharedPreferences("vm-profiles", Context.MODE_PRIVATE)
 
     @Synchronized fun initialize(app: Context) {
@@ -51,7 +51,7 @@ object VmProfiles {
         refresh()
         _selected.value = _profiles.value.firstOrNull { it.id == preferences.getString("selected", "default") } ?: _profiles.value.first()
     }
-    @Synchronized private fun refresh() {
+    @Synchronized internal fun refresh() {
         val stored = root.listFiles().orEmpty().filter { !it.name.startsWith(".") }.mapNotNull { dir ->
             runCatching { gson.fromJson(AtomicFile(File(dir, "profile.json")).openRead().bufferedReader().use { it.readText() }, VmProfile::class.java) }
                 .getOrNull()?.takeIf { it.id == dir.name && !it.name.isNullOrBlank() }
@@ -74,7 +74,15 @@ object VmProfiles {
         check(preferences.edit().putString("selected", current.id).commit()) { AppStrings.get(R.string.plus_selected_vm_save_failed) }
         _selected.value = current
     }
-    private fun atomicWrite(file: File, text: String) {
+    /** Re-reads the selected id after settings import; falls back to an existing profile. */
+    @Synchronized internal fun reloadSelected() {
+        if (!::context.isInitialized) return
+        val stored = preferences.getString("selected", "default")
+        val chosen = _profiles.value.firstOrNull { it.id == stored } ?: _profiles.value.first()
+        if (chosen.id != stored) preferences.edit().putString("selected", chosen.id).apply()
+        _selected.value = chosen
+    }
+    internal fun atomicWrite(file: File, text: String) {
         file.parentFile!!.mkdirs()
         val atomic = AtomicFile(file)
         val stream = atomic.startWrite()
@@ -268,6 +276,12 @@ object VmProfiles {
             } finally { stage.deleteRecursively() }
         }
     }
+    suspend fun exportBackup(profile: VmProfile, uri: Uri, progress: (Long) -> Unit) =
+        VmBackup.export(context, profile, uri, progress)
+
+    suspend fun importBackup(uri: Uri, name: String, progress: (Long) -> Unit): VmProfile =
+        VmBackup.import(context, uri, name, progress)
+
     suspend fun delete(profile: VmProfile) = withContext(Dispatchers.IO) {
         VmController.withStoppedProfile(profile) {
             if (profile.isDefault) {

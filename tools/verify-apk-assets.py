@@ -26,5 +26,5 @@ with zipfile.ZipFile(apk) as archive:
     assert hashlib.sha256(executable).hexdigest() == Path('third_party/qemu-img/binary.sha256').read_text().strip()
     for notice in Path('third_party/qemu-img').rglob('*'):
         if notice.is_file():
-            assert archive.read('assets/qemu-img/' + str(notice.relative_to('third_party/qemu-img'))) == notice.read_bytes()
+            assert archive.read('assets/qemu-img/' + notice.relative_to('third_party/qemu-img').as_posix()) == notice.read_bytes()
 print('APK runtime payload names, bytes and bootloader verified')

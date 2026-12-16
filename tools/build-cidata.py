@@ -45,7 +45,7 @@ files = [
 ]
 for relative, iso_path, mode in files:
     # Resolve actual ISO parent identifiers from original Rock Ridge tree.
-    parent_rr = '/' + str(Path(relative).parent)
+    parent_rr = '/' + str(Path(relative).parent).replace('\\', '/')
     parent = iso.get_record(rr_path=parent_rr)
     components = []
     while parent.parent is not None:

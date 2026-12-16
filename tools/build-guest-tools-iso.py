@@ -33,7 +33,7 @@ def build():
                    file_mode=0o100644)
     iso.write(str(assets / 'guest-tools.iso'))
     iso.close()
-    manifest = {str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
+    manifest = {path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
                 for path in sources.values()}
     manifest['app/src/main/assets/guest-tools.iso'] = hashlib.sha256(
         (assets / 'guest-tools.iso').read_bytes()).hexdigest()

@@ -30,6 +30,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.lifecycleScope
+import com.android.virtualization.terminal.ForwardRules
 import com.android.virtualization.terminal.R
 import com.android.virtualization.terminal.new2.ui.MainActivity
 import com.android.virtualization.terminal.new2.ui.main.SettingsViewModel
@@ -149,7 +150,8 @@ class VmService : LifecycleService() {
                 val newPorts = currentPorts.filter { it.port !in previousPorts }
 
                 newPorts.forEach { port ->
-                    if (!port.isForwarded) {
+                    // Host ports below 1024 cannot be bound by an Android app; no actionable prompt.
+                    if (!port.isForwarded && port.port >= ForwardRules.MIN_PORT) {
                         val notification = createPortNotification(port)
                         getSystemService(NotificationManager::class.java)
                             .notify(port.port, notification)
@@ -294,10 +296,10 @@ class VmService : LifecycleService() {
             ACTION_PORT_FORWARD -> {
                 val port = intent.getIntExtra(EXTRA_PORT, -1)
                 val enable = intent.getBooleanExtra(EXTRA_ENABLE, false)
-                if (port != -1) {
+                if (port in ForwardRules.MIN_PORT..ForwardRules.MAX_PORT) {
                     VmController.enablePortForwarding(port, enable)
-                    getSystemService(NotificationManager::class.java).cancel(port)
                 }
+                getSystemService(NotificationManager::class.java).cancel(port)
             }
         }
         super.onStartCommand(intent, flags, startId)

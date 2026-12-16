@@ -36,6 +36,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.FilterChip
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
@@ -51,6 +55,22 @@ import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Share
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.Bitmap
+import com.android.virtualization.terminal.ForwardRules
+import com.android.virtualization.terminal.new2.core.SettingsBackup
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.MultiFormatWriter
+import java.net.Inet4Address
+import java.net.NetworkInterface
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.TopAppBarDefaults
@@ -78,6 +98,7 @@ import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffoldRole
 import androidx.compose.material3.adaptive.navigation.NavigableListDetailPaneScaffold
 import androidx.compose.material3.adaptive.navigation.rememberListDetailPaneScaffoldNavigator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -95,8 +116,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.android.virtualization.terminal.ForwarderHost
+import com.android.virtualization.terminal.AppStrings
 import com.android.virtualization.terminal.GraphicsManager
 import com.android.virtualization.terminal.R
 import com.android.virtualization.terminal.new2.core.OpenPort
@@ -313,6 +339,40 @@ fun AdvancedPage(
     if (showTouchpadSpeedDialog) TouchpadSpeedDialog(touchpadSpeed,
         { showTouchpadSpeedDialog = false },
         { settingsViewModel.setTouchpadSpeed(it); showTouchpadSpeedDialog = false })
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var backupMessage by remember { mutableStateOf<String?>(null) }
+    var pendingSettingsImport by remember { mutableStateOf<android.net.Uri?>(null) }
+    val settingsExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) scope.launch {
+            backupMessage = runCatching {
+                SettingsBackup.export(context, uri)
+                AppStrings.get(R.string.plus_settings_exported)
+            }.getOrElse { it.message ?: AppStrings.get(R.string.plus_operation_failed) }
+        }
+    }
+    val settingsImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) pendingSettingsImport = uri
+    }
+    pendingSettingsImport?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { pendingSettingsImport = null },
+            title = { Text(stringResource(R.string.plus_import_settings)) },
+            text = { Text(stringResource(R.string.plus_import_settings_confirm)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingSettingsImport = null
+                    scope.launch {
+                        backupMessage = runCatching {
+                            SettingsBackup.import(context, uri)
+                            AppStrings.get(R.string.plus_settings_imported)
+                        }.getOrElse { it.message ?: AppStrings.get(R.string.plus_operation_failed) }
+                    }
+                }) { Text(stringResource(R.string.plus_import_action)) }
+            },
+            dismissButton = { TextButton(onClick = { pendingSettingsImport = null }) { Text(stringResource(R.string.plus_cancel)) } },
+        )
+    }
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             ListItem(headlineContent = { Text(stringResource(R.string.settings_display_resolution_title)) },
@@ -333,6 +393,31 @@ fun AdvancedPage(
                 supportingContent = { Text(formatKeepAwakeTime(keepAwakeMinutes)) },
                 leadingContent = { Icon(Icons.Default.Power, null) },
                 modifier = Modifier.clickable { settingsViewModel.setShowKeepAwakeDialog(true) })
+            HorizontalDivider()
+        }
+        item {
+            Text(
+                text = stringResource(R.string.plus_settings_backup_section),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 4.dp),
+            )
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.plus_export_settings)) },
+                supportingContent = { Text(stringResource(R.string.plus_export_settings_summary)) },
+                leadingContent = { Icon(Icons.Default.Share, null) },
+                modifier = Modifier.clickable { settingsExportLauncher.launch("terminal-plus-settings.json") },
+            )
+            HorizontalDivider()
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.plus_import_settings)) },
+                supportingContent = { Text(stringResource(R.string.plus_import_settings_summary)) },
+                leadingContent = { Icon(Icons.Default.Restore, null) },
+                modifier = Modifier.clickable { settingsImportLauncher.launch(arrayOf("*/*")) },
+            )
+            HorizontalDivider()
+            backupMessage?.let { message ->
+                Text(message, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.primary)
+            }
         }
     }
 }
@@ -631,20 +716,58 @@ private fun formatDisplayResolution(resolution: DisplayResolution): String {
 @Composable
 fun PortControlPage() {
     val ports by VmController.ports.collectAsState()
+    val bindFailures by ForwarderHost.bindFailures.collectAsState()
+    val activity by ForwarderHost.portActivity.collectAsState()
+    val lanAccess by VmController.lanAccess.collectAsState()
+    val exposeAll by VmController.exposeAll.collectAsState()
+    val mappings by VmController.portMappings.collectAsState()
     var showAddDialog by remember { mutableStateOf(false) }
+    var showAddMappingDialog by remember { mutableStateOf(false) }
+    var showLanWarning by remember { mutableStateOf(false) }
+    var shareTarget by remember { mutableStateOf<ShareTarget?>(null) }
 
     val activePorts = ports.filter { !it.isSaved() }
     val savedPorts = ports.filter { it.isSaved() }
+
+    LaunchedEffect(lanAccess) {
+        if (lanAccess && !VmController.isLanWarningAcknowledged()) showLanWarning = true
+    }
+
+    if (showLanWarning) {
+        val dismiss = {
+            showLanWarning = false
+            VmController.acknowledgeLanWarning()
+        }
+        AlertDialog(
+            onDismissRequest = dismiss,
+            title = { Text(stringResource(R.string.plus_port_lan_access)) },
+            text = { Text(stringResource(R.string.plus_port_lan_warning)) },
+            confirmButton = {
+                TextButton(onClick = dismiss) { Text(stringResource(android.R.string.ok)) }
+            },
+        )
+    }
 
     if (showAddDialog) {
         AddPortDialog(
             onDismissRequest = { showAddDialog = false },
             onConfirm = { port ->
-                VmController.enablePortForwarding(port, true)
+                VmController.addManualPort(port)
                 showAddDialog = false
             },
             ports = ports,
         )
+    }
+
+    if (showAddMappingDialog) {
+        AddPortMappingDialog(
+            onDismissRequest = { showAddMappingDialog = false },
+            onAdd = { hostPort, guestPort, udp -> VmController.addPortMapping(hostPort, guestPort, udp) },
+        ) { showAddMappingDialog = false }
+    }
+
+    shareTarget?.let { target ->
+        SharePortDialog(target = target, lanAccess = lanAccess, onDismiss = { shareTarget = null })
     }
 
     Scaffold(
@@ -657,70 +780,273 @@ fun PortControlPage() {
             }
         }
     ) { innerPadding ->
-        if (ports.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxSize().padding(innerPadding),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(stringResource(R.string.settings_port_message_empty))
-            }
-        } else {
-            LazyColumn(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                if (activePorts.isNotEmpty()) {
-                    item {
-                        Text(
-                            text = stringResource(R.string.settings_port_title_active_ports),
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.padding(16.dp),
-                        )
+        LazyColumn(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            item { PortExposureSection() }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 16.dp, end = 8.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.plus_port_mapping_section),
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { showAddMappingDialog = true }) {
+                        Text(stringResource(R.string.plus_port_mapping_add))
                     }
-                    items(activePorts) { port ->
-                        ListItem(
-                            headlineContent = { Text("${port.port} (${port.name})") },
-                            trailingContent = {
+                }
+                Text(
+                    text = stringResource(R.string.plus_port_mapping_summary),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                )
+            }
+            if (mappings.isEmpty()) {
+                item {
+                    Text(
+                        text = stringResource(R.string.plus_port_mapping_empty),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                    )
+                }
+            } else {
+                items(mappings) { mapping ->
+                    ListItem(
+                        headlineContent = {
+                            Text(
+                                stringResource(
+                                    R.string.plus_port_mapping_row,
+                                    mapping.hostPort,
+                                    mapping.guestPort,
+                                    if (mapping.udp) "UDP" else "TCP",
+                                )
+                            )
+                        },
+                        supportingContent = portSupporting(mapping.hostPort, udp = mapping.udp, bindFailures = bindFailures, activity = activity),
+                        trailingContent = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = { shareTarget = ShareTarget(mapping.hostPort, mapping.udp) }) {
+                                    Icon(Icons.Default.Share, stringResource(R.string.plus_port_share))
+                                }
+                                IconButton(onClick = { VmController.removePortMapping(mapping.hostPort, mapping.guestPort, mapping.udp) }) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_close),
+                                        contentDescription = stringResource(R.string.plus_port_mapping_remove, mapping.hostPort),
+                                    )
+                                }
+                            }
+                        },
+                    )
+                    HorizontalDivider()
+                }
+            }
+
+            if (activePorts.isNotEmpty()) {
+                item {
+                    Text(
+                        text = stringResource(R.string.settings_port_title_active_ports),
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+                items(activePorts) { port ->
+                    val tooLow = port.port < ForwardRules.MIN_PORT
+                    ListItem(
+                        headlineContent = { Text("${port.port} (${port.name})") },
+                        supportingContent = portSupporting(port.port, udp = false, bindFailures = bindFailures, activity = activity),
+                        trailingContent = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (!tooLow) {
+                                    IconButton(onClick = { shareTarget = ShareTarget(port.port, false) }) {
+                                        Icon(Icons.Default.Share, stringResource(R.string.plus_port_share))
+                                    }
+                                }
                                 Switch(
                                     checked = port.isForwarded,
+                                    enabled = !tooLow,
                                     onCheckedChange = { isChecked ->
                                         VmController.enablePortForwarding(port.port, isChecked)
                                     },
                                 )
-                            },
-                        )
-                    }
+                            }
+                        },
+                    )
+                    HorizontalDivider()
                 }
+            }
 
-                if (savedPorts.isNotEmpty()) {
-                    item {
-                        Text(
-                            text = stringResource(R.string.settings_port_title_saved_ports),
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.padding(16.dp),
-                        )
-                    }
-                    items(savedPorts) { port ->
-                        ListItem(
-                            headlineContent = { Text(port.port.toString()) },
-                            trailingContent = {
-                                IconButton(
-                                    onClick = {
-                                        VmController.enablePortForwarding(port.port, false)
-                                    }
-                                ) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_close),
-                                        contentDescription =
-                                            stringResource(
-                                                R.string.settings_port_btn_delete,
-                                                port.port,
-                                            ),
+            if (savedPorts.isNotEmpty()) {
+                item {
+                    Text(
+                        text = stringResource(R.string.settings_port_title_saved_ports),
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+                items(savedPorts) { port ->
+                    ListItem(
+                        headlineContent = { Text(port.port.toString()) },
+                        supportingContent = portSupporting(port.port, udp = false, bindFailures = bindFailures, activity = activity),
+                        trailingContent = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = { shareTarget = ShareTarget(port.port, false) }) {
+                                    Icon(Icons.Default.Share, stringResource(R.string.plus_port_share))
+                                }
+                                // In expose-all a saved port can be excluded; the switch lets users re-enable it.
+                                if (exposeAll) {
+                                    Switch(
+                                        checked = port.isForwarded,
+                                        onCheckedChange = { isChecked ->
+                                            VmController.enablePortForwarding(port.port, isChecked)
+                                        },
                                     )
                                 }
-                            },
-                        )
+                                IconButton(onClick = { VmController.removeSavedPort(port.port) }) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_close),
+                                        contentDescription = stringResource(R.string.settings_port_btn_delete, port.port),
+                                    )
+                                }
+                            }
+                        },
+                    )
+                    HorizontalDivider()
+                }
+            }
+
+            if (ports.isEmpty() && mappings.isEmpty()) {
+                item {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(32.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(stringResource(R.string.settings_port_message_empty))
                     }
                 }
             }
         }
+    }
+}
+
+private data class ShareTarget(val port: Int, val udp: Boolean)
+
+/** Supporting text for a port row: bind failures, low ports and live connection info. */
+@Composable
+private fun portSupporting(
+    hostPort: Int,
+    udp: Boolean,
+    bindFailures: Map<String, String>,
+    activity: Map<Int, com.android.virtualization.terminal.PortActivity>,
+): (@Composable () -> Unit)? {
+    val failed = bindFailures.containsKey(ForwarderHost.failureKey(udp, hostPort))
+    val tooLow = hostPort < ForwardRules.MIN_PORT
+    val stat = activity[hostPort]?.takeIf { it.total > 0 }
+    if (!failed && !tooLow && stat == null) return null
+    return {
+        Column {
+            if (failed) {
+                Text(
+                    stringResource(R.string.plus_port_bind_failed, hostPort),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            if (tooLow && !failed) {
+                Text(
+                    stringResource(R.string.plus_port_below_1024, ForwardRules.MIN_PORT),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            if (stat != null) {
+                Text(
+                    stringResource(
+                        R.string.plus_port_activity,
+                        stat.active,
+                        stat.total,
+                        stat.recentSources.firstOrNull() ?: "-",
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PortExposureSection() {
+    val exposeAll by VmController.exposeAll.collectAsState()
+    val lanAccess by VmController.lanAccess.collectAsState()
+    val context = LocalContext.current
+
+    Column {
+        Text(
+            text = stringResource(R.string.plus_port_section_exposure),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 4.dp),
+        )
+        ListItem(
+            headlineContent = { Text(stringResource(R.string.plus_port_expose_all)) },
+            supportingContent = { Text(stringResource(R.string.plus_port_expose_all_summary)) },
+            trailingContent = {
+                Switch(checked = exposeAll, onCheckedChange = { VmController.setExposeAll(it) })
+            },
+        )
+        ListItem(
+            headlineContent = { Text(stringResource(R.string.plus_port_lan_access)) },
+            supportingContent = {
+                Text(
+                    stringResource(R.string.plus_port_lan_warning),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            },
+            trailingContent = {
+                Switch(checked = lanAccess, onCheckedChange = { VmController.setLanAccess(it) })
+            },
+        )
+        val permission = "android.permission.ACCESS_LOCAL_NETWORK"
+        fun isGranted() = context.checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        var granted by remember { mutableStateOf(isGranted()) }
+        val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+            granted = ok || isGranted()
+            if (!granted) {
+                // After a permanent denial the system dialog no longer appears; go to app settings.
+                val activity = context as? android.app.Activity
+                if (activity == null || !activity.shouldShowRequestPermissionRationale(permission)) {
+                    openAppPermissionSettings(context)
+                }
+            }
+        }
+        val lifecycleOwner = LocalLifecycleOwner.current
+        DisposableEffect(lifecycleOwner) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    granted = isGranted()
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
+        if (lanAccess && !granted) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.plus_port_lan_permission_missing),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { permissionLauncher.launch(permission) }) {
+                    Text(stringResource(R.string.plus_port_lan_permission_grant))
+                }
+            }
+        }
+        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
     }
 }
 
@@ -773,3 +1099,144 @@ fun AddPortDialog(onDismissRequest: () -> Unit, onConfirm: (Int) -> Unit, ports:
         },
     )
 }
+
+@Composable
+private fun AddPortMappingDialog(
+    onDismissRequest: () -> Unit,
+    onAdd: (Int, Int, Boolean) -> ForwardRules.MappingError?,
+    onSuccess: () -> Unit,
+) {
+    var hostText by remember { mutableStateOf("") }
+    var guestText by remember { mutableStateOf("") }
+    var udp by remember { mutableStateOf(false) }
+    var errorResId by remember { mutableStateOf<Int?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismissRequest,
+        title = { Text(stringResource(R.string.plus_port_mapping_add)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = hostText,
+                    onValueChange = { hostText = it; errorResId = null },
+                    label = { Text(stringResource(R.string.plus_port_mapping_host)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+                OutlinedTextField(
+                    value = guestText,
+                    onValueChange = { guestText = it; errorResId = null },
+                    label = { Text(stringResource(R.string.plus_port_mapping_guest)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.plus_port_mapping_protocol), modifier = Modifier.padding(end = 8.dp))
+                    FilterChip(selected = !udp, onClick = { udp = false; errorResId = null }, label = { Text("TCP") })
+                    Spacer(Modifier.width(8.dp))
+                    FilterChip(selected = udp, onClick = { udp = true; errorResId = null }, label = { Text("UDP") })
+                }
+                errorResId?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val host = hostText.toIntOrNull()
+                val guest = guestText.toIntOrNull()
+                val error = when {
+                    host == null -> ForwardRules.MappingError.INVALID_HOST
+                    guest == null -> ForwardRules.MappingError.INVALID_GUEST
+                    else -> onAdd(host, guest, udp)
+                }
+                errorResId = when (error) {
+                    null -> { onSuccess(); null }
+                    ForwardRules.MappingError.INVALID_HOST -> R.string.plus_port_mapping_invalid_host
+                    ForwardRules.MappingError.INVALID_GUEST -> R.string.plus_port_mapping_invalid_guest
+                    ForwardRules.MappingError.DUPLICATE -> R.string.plus_port_mapping_duplicate
+                }
+            }) { Text(stringResource(R.string.settings_port_dlg_btn_save)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismissRequest) { Text(stringResource(R.string.settings_port_dlg_btn_cancel)) }
+        },
+    )
+}
+
+/** Shows LAN addresses and a scannable QR code for a forwarded port. */
+@Composable
+private fun SharePortDialog(target: ShareTarget, lanAccess: Boolean, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val addresses = remember { lanAddresses() }
+    val address = addresses.firstOrNull()
+    val url = address?.let { if (target.udp) "udp://$it:${target.port}" else "http://$it:${target.port}/" }
+    val qr = remember(url) { url?.let { generateQr(it) } }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.plus_port_share_title)) },
+        text = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!lanAccess) {
+                    Text(stringResource(R.string.plus_port_share_no_lan), color = MaterialTheme.colorScheme.error)
+                }
+                if (address == null || url == null) {
+                    Text(stringResource(R.string.plus_port_share_no_address), color = MaterialTheme.colorScheme.error)
+                } else {
+                    if (qr != null) {
+                        Image(bitmap = qr, contentDescription = url, modifier = Modifier.size(220.dp))
+                    }
+                    Text(
+                        if (target.udp) stringResource(R.string.plus_port_share_udp_hint, address, target.port)
+                        else stringResource(R.string.plus_port_share_url, url)
+                    )
+                    if (addresses.size > 1) {
+                        Text(
+                            addresses.joinToString("\n"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (url != null) {
+                TextButton(onClick = {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("url", url))
+                }) { Text(stringResource(R.string.plus_copy)) }
+            }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.settings_btn_back_desc)) }
+        },
+    )
+}
+
+/** Opens this app's system settings page, where a permanently denied permission can be re-enabled. */
+private fun openAppPermissionSettings(context: Context) {
+    val intent = android.content.Intent(
+        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        android.net.Uri.fromParts("package", context.packageName, null),
+    ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(intent) }
+}
+
+private fun lanAddresses(): List<String> = runCatching {
+    NetworkInterface.getNetworkInterfaces().toList()
+        .filter { it.isUp && !it.isLoopback }
+        .flatMap { it.inetAddresses.toList() }
+        .filterIsInstance<Inet4Address>()
+        .filter { it.isSiteLocalAddress }
+        .mapNotNull { it.hostAddress }
+        .distinct()
+}.getOrDefault(emptyList())
+
+private fun generateQr(text: String, size: Int = 512): androidx.compose.ui.graphics.ImageBitmap? = runCatching {
+    val matrix = MultiFormatWriter().encode(text, BarcodeFormat.QR_CODE, size, size)
+    val pixels = IntArray(size * size)
+    for (y in 0 until size) {
+        for (x in 0 until size) {
+            pixels[y * size + x] = if (matrix[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+        }
+    }
+    Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888).asImageBitmap()
+}.getOrNull()

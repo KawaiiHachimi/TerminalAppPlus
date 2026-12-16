@@ -123,7 +123,7 @@ class GuestAgentController(
     }
 
     fun enablePortForwarding(port: Int, enable: Boolean) {
-        portsStateManager.updateEnabledPort(port, enable)
+        portsStateManager.setPortForwarding(port, enable)
     }
 
     private fun updatePortsState() {
@@ -133,13 +133,14 @@ class GuestAgentController(
             activePorts
                 .mapNotNull { port ->
                     portsStateManager.getActivePortInfo(port)?.let {
-                        OpenPort(it.port, it.comm, enabledPorts.contains(port))
+                        OpenPort(it.port, it.comm, portsStateManager.isPortForwarded(port))
                     }
                 }
                 .toMutableList()
         val savedPorts = enabledPorts.subtract(activePorts)
         for (port in savedPorts) {
-            openPorts.add(OpenPort(port, "", true))
+            // Saved ports follow the same policy: excluded while expose-all, enabled in manual mode.
+            openPorts.add(OpenPort(port, "", portsStateManager.isPortForwarded(port)))
         }
         _ports.value = openPorts
     }

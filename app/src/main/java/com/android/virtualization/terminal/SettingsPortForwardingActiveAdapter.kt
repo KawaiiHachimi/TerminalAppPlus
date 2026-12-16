@@ -29,10 +29,9 @@ class SettingsPortForwardingActiveAdapter(
 ) : SettingsPortForwardingBaseAdapter<SettingsPortForwardingActiveAdapter.ViewHolder>() {
 
     override fun getItems(): ArrayList<SettingsPortForwardingItem> {
-        val enabledPorts = portsStateManager.getEnabledPorts()
         return portsStateManager
             .getActivePorts()
-            .map { SettingsPortForwardingItem(it, enabledPorts.contains(it)) }
+            .map { SettingsPortForwardingItem(it, portsStateManager.isPortForwarded(it)) }
             .toCollection(ArrayList())
     }
 
@@ -61,7 +60,7 @@ class SettingsPortForwardingActiveAdapter(
         viewHolder.enabledSwitch.setOnCheckedChangeListener(null)
         viewHolder.enabledSwitch.isChecked = items[position].enabled
         viewHolder.enabledSwitch.setOnCheckedChangeListener { _, isChecked ->
-            portsStateManager.updateEnabledPort(port, isChecked)
+            portsStateManager.setPortForwarding(port, isChecked)
         }
     }
 }

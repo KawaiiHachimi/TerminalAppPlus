@@ -174,10 +174,9 @@ internal class DebianServiceGrpc(context: Context) : DebianServiceImplBase(), De
     }
 
     private fun updateListeningPorts() {
-        val activePorts: Set<Int> = portsStateManager.getActivePorts()
-        val enabledPorts: Set<Int> = portsStateManager.getEnabledPorts()
         ForwarderHost.updateListeningPorts(
-            activePorts.filter { enabledPorts.contains(it) }.toIntArray()
+            portsStateManager.forwardTargets(),
+            portsStateManager.isLanAccessEnabled(),
         )
     }
 

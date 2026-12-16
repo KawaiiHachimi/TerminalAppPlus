@@ -92,14 +92,35 @@ object VmController {
 
     private val manualPorts = MutableStateFlow<List<OpenPort>>(emptyList())
     private lateinit var portsStateManager: com.android.virtualization.terminal.PortsStateManager
+    private val _exposeAll = MutableStateFlow(false)
+    val exposeAll: StateFlow<Boolean> = _exposeAll.asStateFlow()
+    private val _lanAccess = MutableStateFlow(false)
+    val lanAccess: StateFlow<Boolean> = _lanAccess.asStateFlow()
+    private val _portMappings = MutableStateFlow<List<com.android.virtualization.terminal.ForwardRules.Mapping>>(emptyList())
+    val portMappings: StateFlow<List<com.android.virtualization.terminal.ForwardRules.Mapping>> = _portMappings.asStateFlow()
+
+    private fun refreshPortState() {
+        _exposeAll.value = portsStateManager.isExposeAllEnabled()
+        _lanAccess.value = portsStateManager.isLanAccessEnabled()
+        _portMappings.value = portsStateManager.getPortMappings()
+        manualPorts.value =
+            portsStateManager.getEnabledPorts().sorted().map {
+                OpenPort(it, "", portsStateManager.isPortForwarded(it))
+            }
+    }
+
     private val manualPortsListener = object : com.android.virtualization.terminal.PortsStateManager.Listener {
         override fun onPortsStateUpdated(oldActivePorts: Set<Int>, newActivePorts: Set<Int>) {
-            manualPorts.value = portsStateManager.getEnabledPorts().sorted().map { OpenPort(it, "", true) }
+            refreshPortState()
             repositoryScope.launch {
                 lifecycleMutex.withLock {
                     val machine = virtualMachine
                     if (machine != null && runningProfile?.isManaged == false && _vmState.value == VmState.Running) {
-                        com.android.virtualization.terminal.ForwarderHost.updateCustom(machine, portsStateManager.getEnabledPorts().toIntArray())
+                        com.android.virtualization.terminal.ForwarderHost.updateCustom(
+                            machine,
+                            portsStateManager.forwardTargets(),
+                            portsStateManager.isLanAccessEnabled(),
+                        )
                     }
                 }
             }
@@ -143,7 +164,7 @@ object VmController {
         VmProfiles.initialize(this.context)
         portsStateManager = com.android.virtualization.terminal.PortsStateManager.getInstance(this.context)
         portsStateManager.registerListener(manualPortsListener)
-        manualPorts.value = portsStateManager.getEnabledPorts().sorted().map { OpenPort(it, "", true) }
+        refreshPortState()
         val key = CertificateUtils.createOrGetKey()
         CertificateUtils.writeCertificateToFile(this.context, key.certificate)
     }
@@ -160,8 +181,32 @@ object VmController {
 
     fun enablePortForwarding(port: Int, enable: Boolean) {
         require(port in 1024..65535)
-        portsStateManager.updateEnabledPort(port, enable)
+        portsStateManager.setPortForwarding(port, enable)
     }
+
+    /** Adds a manually saved port (clears any cached exclusion). */
+    fun addManualPort(port: Int) = portsStateManager.addManualPort(port)
+
+    /** Deletes a manually saved port instead of excluding it. */
+    fun removeSavedPort(port: Int) = portsStateManager.removeSavedPort(port)
+
+    fun addPortMapping(hostPort: Int, guestPort: Int, udp: Boolean): com.android.virtualization.terminal.ForwardRules.MappingError? =
+        portsStateManager.addPortMapping(hostPort, guestPort, udp)
+
+    fun removePortMapping(hostPort: Int, guestPort: Int, udp: Boolean) =
+        portsStateManager.removePortMapping(hostPort, guestPort, udp)
+
+    fun setExposeAll(enabled: Boolean) {
+        portsStateManager.setExposeAll(enabled)
+    }
+
+    fun setLanAccess(enabled: Boolean) {
+        portsStateManager.setLanAccess(enabled)
+    }
+
+    fun isLanWarningAcknowledged(): Boolean = portsStateManager.isLanWarningAcknowledged()
+
+    fun acknowledgeLanWarning() = portsStateManager.acknowledgeLanWarning()
 
     val graphicsAccelerationType: GraphicsManager.AccelerationType
         get() = GraphicsManager.getInstance(context).accelerationType
@@ -302,6 +347,8 @@ object VmController {
                                     disconnectTerminal()
                                     virtualMachine = null
                                     _guestAgentController.value?.stop()
+                                    _guestAgentController.value = null
+                                    portsStateManager.updateActivePorts(emptyList())
                                     com.android.virtualization.terminal.ForwarderHost.shutdown()
                                     Log.i("VmController", "VM stopped. reason: $reason")
                                     // Explicit stop publishes Stopped after its cleanup, before allowing a switch.
@@ -360,7 +407,11 @@ object VmController {
                     if (!_vmState.compareAndSet(VmState.Starting, VmState.Running)) return@withLock
                     synchronized(VmController) {
                         if (!profile.isManaged && virtualMachine === vm && _vmState.value == VmState.Running) {
-                            com.android.virtualization.terminal.ForwarderHost.startCustom(vm, portsStateManager.getEnabledPorts().toIntArray())
+                            com.android.virtualization.terminal.ForwarderHost.startCustom(
+                                vm,
+                                portsStateManager.forwardTargets(),
+                                portsStateManager.isLanAccessEnabled(),
+                            )
                         }
                     }
                     retryTerminalConnection()
@@ -369,6 +420,8 @@ object VmController {
                     if (_vmState.value != VmState.Stopping) _vmState.value = VmState.Error(e)
                     disconnectTerminal()
                     _guestAgentController.value?.stop()
+                    _guestAgentController.value = null
+                    portsStateManager.updateActivePorts(emptyList())
                     com.android.virtualization.terminal.ForwarderHost.shutdown()
                 }
             }
@@ -585,6 +638,8 @@ object VmController {
                     virtualMachine?.let { com.android.virtualization.terminal.VmConsole.end(it) }
                     virtualMachine = null
                     _guestAgentController.value?.stop()
+                    _guestAgentController.value = null
+                    portsStateManager.updateActivePorts(emptyList())
                     com.android.virtualization.terminal.ForwarderHost.shutdown()
                     _vmState.value = VmState.Stopped
                 }

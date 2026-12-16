@@ -118,6 +118,45 @@ class VmManagementViewModel(app: Application) : AndroidViewModel(app) {
     var diskMessage by mutableStateOf<String?>(null); private set
     private var job: Job? = null
 
+    var exportingBackupTarget by mutableStateOf<VmProfile?>(null)
+    var restoreUri by mutableStateOf<Uri?>(null); private set
+    var notice by mutableStateOf<String?>(null)
+
+    fun chooseBackup(uri: Uri) {
+        choosingImport = false
+        restoreUri = uri
+        name = runCatching {
+            VmProfiles.displayName(uri)
+                .removeSuffix(".plusbackup.tar.gz")
+                .removeSuffix(".tar.gz")
+                .removeSuffix(".gz")
+        }.getOrDefault("")
+        error = null; importedBytes = 0
+    }
+
+    fun dismissBackup() {
+        if (!importing) restoreUri = null
+    }
+
+    fun exportBackup(uri: Uri) {
+        val profile = exportingBackupTarget ?: return
+        exportingBackupTarget = null
+        work(AppStrings.get(R.string.plus_exporting_backup)) {
+            VmProfiles.exportBackup(profile, uri) { importedBytes = it }
+            notice = AppStrings.get(R.string.plus_backup_exported)
+        }
+    }
+
+    fun restoreBackup() {
+        val uri = restoreUri ?: return
+        val chosenName = name
+        work(AppStrings.get(R.string.plus_restoring_backup)) {
+            val result = VmProfiles.importBackup(uri, chosenName) { importedBytes = it }
+            restoreUri = null
+            switchTarget = result
+        }
+    }
+
     fun chooseImage(uri: Uri) {
         resetCloud()
         choosingImport = false
