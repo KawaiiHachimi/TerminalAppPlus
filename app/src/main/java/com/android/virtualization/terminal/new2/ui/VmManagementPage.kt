@@ -46,6 +46,17 @@ fun VmManagementPage(firstSetup: Boolean = false, model: VmManagementViewModel =
     val firmwarePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) model.firmware = uri }
     val kernelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) model.kernel = uri }
     val initrdPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) model.initrd = uri }
+    val restorePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(model::chooseBackup) }
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/gzip")) { uri ->
+        if (uri != null) model.exportBackup(uri) else model.exportingBackupTarget = null
+    }
+    val context = LocalContext.current
+    LaunchedEffect(model.notice) {
+        model.notice?.let {
+            Toast.makeText(context, it, Toast.LENGTH_LONG).show()
+            model.notice = null
+        }
+    }
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             if (firstSetup) {
@@ -81,6 +92,16 @@ fun VmManagementPage(firstSetup: Boolean = false, model: VmManagementViewModel =
                         onClick = { model.menuTarget = null; model.stopTarget = profile })
                     DropdownMenuItem(text = { Text(stringResource(R.string.plus_rename)) }, onClick = { model.menuTarget = null; model.name = profile.name; model.renameTarget = profile })
                     DropdownMenuItem(text = { Text(stringResource(R.string.plus_clone)) }, enabled = VmProfiles.isInstalled(profile) && !(profile.id == selected.id && vmState.isAlive), onClick = { model.menuTarget = null; model.clone(profile) })
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.plus_export_backup)) },
+                        enabled = !busy && VmProfiles.isInstalled(profile) && !profile.isDefault && !(profile.id == selected.id && vmState.isAlive),
+                        onClick = {
+                            model.menuTarget = null
+                            model.exportingBackupTarget = profile
+                            val base = profile.name.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.ifBlank { "vm" }
+                            exportLauncher.launch("$base-backup.plusbackup.tar.gz")
+                        },
+                    )
                     DropdownMenuItem(text = { Text(stringResource(R.string.plus_delete)) }, enabled = !(profile.id == selected.id && vmState.isAlive), onClick = { model.menuTarget = null; model.deleteTarget = profile })
                 }
             }
@@ -111,6 +132,12 @@ fun VmManagementPage(firstSetup: Boolean = false, model: VmManagementViewModel =
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(stringResource(R.string.plus_disk_image_formats), style = MaterialTheme.typography.titleMedium)
                         Text(stringResource(R.string.plus_disk_image_summary), style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                OutlinedCard(onClick = { model.choosingImport = false; restorePicker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(stringResource(R.string.plus_restore_backup), style = MaterialTheme.typography.titleMedium)
+                        Text(stringResource(R.string.plus_backup_restore_summary), style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
@@ -155,6 +182,31 @@ fun VmManagementPage(firstSetup: Boolean = false, model: VmManagementViewModel =
         },
         confirmButton = { TextButton(onClick = model::import, enabled = !busy && model.formatReady && model.name.isNotBlank() && (model.archiveImport || !model.directBoot || model.kernel != null)) { Text(if (model.qcowImport) stringResource(R.string.plus_convert_import) else stringResource(R.string.plus_import_action)) } },
         dismissButton = { TextButton(onClick = { if (model.importing) model.cancelImport() else model.dismissImport() }) { Text(stringResource(R.string.plus_cancel)) } },
+    )
+    if (model.restoreUri != null) AlertDialog(
+        onDismissRequest = model::dismissBackup,
+        title = { Text(stringResource(R.string.plus_backup_restore_title)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(stringResource(R.string.plus_backup_restore_summary))
+                OutlinedTextField(value = model.name, onValueChange = { model.name = it }, label = { Text(stringResource(R.string.plus_vm_name)) }, enabled = !model.importing, singleLine = true)
+                if (model.importing) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Text("${model.operation} · ${model.importedBytes / (1024 * 1024)} MiB")
+                }
+                model.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = model::restoreBackup, enabled = !busy && model.name.isNotBlank()) {
+                Text(stringResource(R.string.plus_restore_backup))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { if (model.importing) model.cancelImport() else model.dismissBackup() }) {
+                Text(stringResource(R.string.plus_cancel))
+            }
+        },
     )
     model.switchTarget?.let { target ->
         AlertDialog(onDismissRequest = { model.switchTarget = null }, title = { Text(if (VmProfiles.isInstalled(target)) stringResource(R.string.plus_start_vm_named , target.name) else stringResource(R.string.plus_download_official_debian)) },

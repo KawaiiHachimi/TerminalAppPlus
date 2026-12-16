@@ -24,11 +24,14 @@ object Dracula {
     )
 }
 
-class FixedTerminalStyle private constructor(context: Context) {
+class FixedTerminalStyle private constructor(private val context: Context) {
     private val prefs = context.getSharedPreferences("terminal_appearance", Context.MODE_PRIVATE)
     private val mutable = MutableStateFlow(TerminalStyleState(fontSize = prefs.getInt("font_size",13).coerceIn(5,200)))
     val state = mutable.asStateFlow()
     init {
+        loadFont()
+    }
+    private fun loadFont() {
         // Preserve the font already chosen in the first dev build. No chooser/import remains.
         val id = prefs.getString("font_id", "").orEmpty()
         val chosen = id.takeIf { it.matches(Regex("[0-9a-f]{32}")) }?.let { File(context.filesDir,"terminal-fonts/$it.ttf") }
@@ -40,6 +43,11 @@ class FixedTerminalStyle private constructor(context: Context) {
             }.getOrNull()
             mutable.update { it.copy(fontData=data) }
         }
+    }
+    /** Applies terminal_appearance preferences changed outside [setFontSize] (settings import). */
+    fun reloadFromPreferences() {
+        mutable.update { it.copy(fontSize = prefs.getInt("font_size",13).coerceIn(5,200)) }
+        loadFont()
     }
     fun setFontSize(size: Int) {
         val value = size.coerceIn(5,200)

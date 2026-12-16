@@ -132,9 +132,12 @@
 
         <service android:name=".InstallerService"
             android:foregroundServiceType="specialUse"
-            android:value="Prepares Linux image"
             android:exported="false"
-            android:stopWithTask="true" />
+            android:stopWithTask="true">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Prepares Linux image" />
+        </service>
 
         <service
             android:name=".VmLauncherService"

@@ -6,7 +6,11 @@ android {
     namespace = "com.android.virtualization.terminal"
     compileSdk = 37
     defaultConfig {
-        applicationId = "com.android.virtualization.terminal.plus"
+        // Overridable so a side-by-side build can use its own package name and coexist with the
+        // release-signed app (which cannot be replaced without its signing key).
+        applicationId =
+            providers.gradleProperty("plusApplicationId").orNull
+                ?: "com.android.virtualization.terminal.plus"
         minSdk = 37
         targetSdk = 37
         versionCode = providers.gradleProperty("plusVersionCode").orNull?.toInt() ?: 1
@@ -53,6 +57,8 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.11.1")
     implementation("com.google.code.gson:gson:2.13.2")
     implementation("org.apache.commons:commons-compress:1.28.0")
+    implementation("org.tukaani:xz:1.10")
+    implementation("com.google.zxing:core:3.5.3")
     implementation("io.grpc:grpc-okhttp:1.79.0")
     implementation("io.grpc:grpc-protobuf-lite:1.79.0")
     implementation("io.grpc:grpc-stub:1.79.0")

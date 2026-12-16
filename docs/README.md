@@ -15,6 +15,8 @@
 | [AlmaLinux 网络兼容排查](ALMALINUX-NETWORK.md) | 接口匹配、DHCP/DNS 校验和异常及手动 workaround |
 | [自定义镜像接入 ttyd](CUSTOM-TTYD.md) | 认证方式、临时启动、完整 systemd 配置和排查 |
 | [Guest 图形采集与端口代理](GUEST-SCREEN-SERVICE.md) | 安装包部署、完整 systemd 配置、图形限制和排查 |
+| [端口转发到局域网](PORT-FORWARD-LAN.md) | 全端口自动转发、端口映射与 UDP 中继、连接统计、二维码分享与源地址过滤 |
+| [备份、还原与设置迁移](BACKUP.md) | 虚拟机备份 tar.gz 导出/还原、设置 JSON 导出/导入 |
 
 常规安装优先使用 Guest 工具盘指南；ttyd 和图形服务文档用于手动部署与排查。服务命令均在 Guest 内执行，不是 Android ADB shell 命令。
 

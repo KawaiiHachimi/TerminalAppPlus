@@ -93,7 +93,7 @@ adb shell pm grant com.android.virtualization.terminal.plus android.permission.U
 | Debian 13 (Trixie) | [debian-13-generic-arm64.qcow2](https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-arm64.qcow2) | QCOW2 | ✓ | |
 | Debian 13 (Trixie) | [debian-13-generic-arm64.raw](https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-arm64.raw) | RAW | ✓ | |
 | Ubuntu 26.04 LTS (Resolute) | [resolute-server-cloudimg-arm64.img](https://cloud-images.ubuntu.com/resolute/current/resolute-server-cloudimg-arm64.img) | QCOW2（`.img`） | ✓ | 控制台选择 `hvc0` |
-| Fedora 44 Minimal | [Fedora-Minimal-44-1.7.aarch64.raw.xz](https://download.fedoraproject.org/pub/fedora/linux/releases/44/Spins/aarch64/images/Fedora-Minimal-44-1.7.aarch64.raw.xz) | RAW（XZ 压缩） | | 解压后导入 |
+| Fedora 44 Minimal | [Fedora-Minimal-44-1.7.aarch64.raw.xz](https://download.fedoraproject.org/pub/fedora/linux/releases/44/Spins/aarch64/images/Fedora-Minimal-44-1.7.aarch64.raw.xz) | RAW（XZ 压缩） | | 可直接导入 |
 | AlmaLinux 10 | [AlmaLinux-10-GenericCloud-ext4-latest.aarch64.qcow2](https://repo.almalinux.org/almalinux/10/cloud/aarch64/images/AlmaLinux-10-GenericCloud-ext4-latest.aarch64.qcow2) | QCOW2（ext4） | ✓ | [联网问题及处理办法](docs/ALMALINUX-NETWORK.md) |
 | OpenWrt 25.12.5 | [openwrt-25.12.5-armsr-armv8-generic-ext4-combined-efi.img.gz](https://downloads.openwrt.org/releases/25.12.5/targets/armsr/armv8/openwrt-25.12.5-armsr-armv8-generic-ext4-combined-efi.img.gz) | RAW（ext4，Gzip 压缩） | | |
 | openSUSE Leap 16.0 | [Leap-16.0-Minimal-VM.aarch64-Cloud.qcow2](https://download.opensuse.org/download/distribution/openSUSE-current/appliances/Leap-16.0-Minimal-VM.aarch64-Cloud.qcow2) | QCOW2 | ✓ | SUSE 系统默认 sudo 要求 root 密码 |
@@ -160,10 +160,11 @@ AOSP 来源、参考项目及移植边界见 [docs/UPSTREAM.md](docs/UPSTREAM.md
 
 ## 虚拟机管理
 
-“初始设置”支持官方下载、导入官方格式 Debian 镜像包，或导入 IMG/RAW/QCOW2 磁盘。
-“设置 → 虚拟机”统一管理切换、重命名、离线克隆、删除及每台 VM 的启动配置。
+“初始设置”支持官方下载、导入官方格式 Debian 镜像包，或导入 IMG/RAW/QCOW2 磁盘（gzip、XZ、单文件 ZIP 压缩包可直接导入）。
+“设置 → 虚拟机”统一管理切换、重命名、离线克隆、导出备份/从备份还原、删除及每台 VM 的启动配置。
+“设置 → 高级 → 备份与还原”可把端口策略、显示、终端等应用设置导出为 JSON 并在其他设备导入。
 支持 U-Boot 或直接内核启动，配置页提供默认页面、内存、CPU 拓扑和 JSON 编辑。
-具体格式、资源限制与配置恢复见 [虚拟机管理](docs/CUSTOM-VM.md)。
+具体格式、资源限制与配置恢复见 [虚拟机管理](docs/CUSTOM-VM.md) 与 [备份、还原与设置迁移](docs/BACKUP.md)。
 
 ## 语言
 
@@ -172,7 +173,8 @@ Plus 新增界面支持简体中文、繁体中文、英语、日语、韩语、
 ## 文档
 
 - [应用文件访问](docs/APP-FILES.md)：使用 MT 等文件管理器管理应用数据。
-
+- [端口转发到局域网](docs/PORT-FORWARD-LAN.md)：全端口自动转发、端口映射与 UDP 中继、局域网监听、连接统计、二维码分享与安全边界。
+- [备份、还原与设置迁移](docs/BACKUP.md)：虚拟机备份导出/还原与设置 JSON 导出/导入。
 - [虚拟机管理与导入](docs/CUSTOM-VM.md)
 - [初始配置 cloud-init](docs/CLOUD-INIT.md)：账户、SSH 公钥及首次启动 DHCP。
 - [AlmaLinux 网络兼容排查](docs/ALMALINUX-NETWORK.md)：特殊环境下的接口匹配与 DHCP/DNS 校验和处理。
@@ -196,6 +198,8 @@ Plus 新增界面支持简体中文、繁体中文、英语、日语、韩语、
 - [MTDataFilesProvider](https://github.com/L-JINBIN/MTDataFilesProvider)（[L-JINBIN](https://github.com/L-JINBIN)）：应用数据文件提供器的实现思路参考；本项目基于 Android 标准 `DocumentsProvider` 独立实现，未复制其代码。
 - [U-AVF](https://github.com/dt0-imsyu/U-AVF)：H.264 显示传输与 safe-JIT 兼容方案的实现思路参考，详见 [图形传输与兼容性说明](docs/GRAPHICS-DEV.md)。
 - [PocketVM](https://github.com/okhsunrog/pocketvm)：AVF Guest 镜像兼容性与 cloud-init 网络配置排查参考。
+- [XZ for Java](https://tukaani.org/xz/java.html)（`org.tukaani:xz`，Public Domain）：磁盘镜像 XZ 流式解压。
+- [ZXing Core](https://github.com/zxing/zxing)（`com.google.zxing:core`，Apache License 2.0）：端口分享对话框的二维码生成。
 - [Codex](https://openai.com/codex/)
 
 第三方许可及本地调整见 [third_party/termux/README.md](third_party/termux/README.md)。
